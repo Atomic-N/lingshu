@@ -1,0 +1,56 @@
+@startuml
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 10
+skinparam defaultFontSize 11
+skinparam linetype polyline
+skinparam state {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+title 图 5-3 WorkflowInstance 状态迁移图（触发事件 / 落库动作）
+
+state "DRAFT（草稿）" as DRAFT
+state "RUNNING（运行中）" as RUNNING
+state "PAUSED（已暂停）" as PAUSED
+state "COMPLETED（已完成）" as COMPLETED
+state "FAILED（已失败）" as FAILED
+
+[*] --> DRAFT : 创建实例（INSERT status='DRAFT'）
+DRAFT --> RUNNING : SUBMIT\nUPDATE status='RUNNING', started_at=NOW(3)
+RUNNING --> PAUSED : PAUSE\nUPDATE status='PAUSED', paused_at=NOW(3)
+PAUSED --> RUNNING : RESUME\nUPDATE status='RUNNING', paused_at=NULL
+RUNNING --> COMPLETED : COMPLETE\nUPDATE status='COMPLETED', finished_at=NOW(3)
+RUNNING --> FAILED : FAIL\nUPDATE status='FAILED', finished_at=NOW(3), error_msg
+PAUSED --> FAILED : FAIL（取消 / 超时）\nUPDATE status='FAILED', error_msg='cancelled'
+DRAFT --> FAILED : ABANDON\nUPDATE status='FAILED', error_msg='abandoned'
+COMPLETED --> [*]
+FAILED --> [*]
+
+note right of COMPLETED
+  CompletedState#canTransit 恒 false
+  任何事件被拦截，抛 IllegalStateException，不落库
+end note
+
+note right of FAILED
+  FailedState#canTransit 恒 false
+  终态不可重入，重跑须新建实例
+end note
+
+note bottom of PAUSED
+  迁移以 CAS 提交：UPDATE ... WHERE id=? AND status=?
+  影响行数 0 视为并发冲突，重读后重新判定
+end note
+
+@enduml

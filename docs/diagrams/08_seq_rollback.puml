@@ -1,0 +1,81 @@
+@startuml
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 10
+skinparam defaultFontSize 11
+skinparam sequence {
+  ParticipantBackgroundColor #FFFFFF
+  ParticipantBorderColor #000000
+  ParticipantFontColor #000000
+  LifeLineBorderColor #000000
+  LifeLineBackgroundColor #FFFFFF
+  DividerBackgroundColor #FFFFFF
+  GroupBackgroundColor #FFFFFF
+  GroupBorderColor #000000
+  GroupFontColor #000000
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam database {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+title 图 5-4 编排校验与版本回滚时序图
+
+autonumber
+
+actor "开发者" as DEV
+participant "WorkflowController" as WC
+participant "WorkflowOrchestrationAppService" as ORC
+participant "WorkflowDefinitionConverter" as CVT
+participant "WorkflowBuilder" as BLD
+participant "WorkflowCaretaker" as CAR
+participant "WorkflowMemento" as MEM
+database "MySQL 8.0" as DB
+
+DEV -> WC : POST /api/workflows/{key}（dag_json）
+WC -> ORC : validateAndSave(workflowKey, dag_json)
+ORC -> CVT : toDomain(dag_json)
+CVT --> ORC : WorkflowDefinition（未定版本）
+ORC -> BLD : addNode / addEdge
+ORC -> BLD : build()
+BLD -> BLD : 拓扑排序（Kahn 入度法）＋ 孤立节点校验
+alt 存在环路或孤立节点
+  BLD --> ORC : throw CyclicGraphException（环路径）
+  ORC --> WC : 400 图非法，拒绝落库
+  WC --> DEV : 400 错误体（含环路径）
+else 图合法
+  BLD --> ORC : WorkflowDefinition（节点树 + 边集）
+  ORC -> DB : INSERT workflow_definitions（version+1, dag_json）
+  ORC -> MEM : new WorkflowMemento(key, version, snapshot)
+  ORC -> CAR : push(memento)
+  ORC --> WC : 201 {workflowKey, version}
+  WC --> DEV : 201 保存成功
+end
+
+DEV -> WC : POST /api/workflows/{key}/rollback?version=N
+WC -> ORC : rollback(workflowKey, N)
+ORC -> CAR : rollback(N)
+CAR -> MEM : 取目标版本快照
+MEM --> CAR : snapshot（DAG 深拷贝）
+CAR --> ORC : WorkflowMemento
+ORC -> ORC : 校验快照 DAG 完整性
+alt 目标版本不存在或已归档
+  ORC --> WC : 404 MementoNotFoundException
+else 快照可用
+  ORC -> DB : INSERT workflow_definitions（version=max+1, dag_json=快照）\n覆盖当前生效版本；历史行保留，已运行实例不动
+  ORC --> WC : 200 {version = max+1, rolledBackFrom = N}
+  WC --> DEV : 200 返回新版本号
+end
+
+note over ORC, DB : 回滚只回滚定义版本（SPEC A-5）；\n不修改任何 workflow_instances 行
+
+@enduml

@@ -1,0 +1,130 @@
+@startuml
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 10
+skinparam usecase {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+  ArrowColor #000000
+}
+skinparam package {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam component {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+skinparam database {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+skinparam node {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+skinparam state {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam defaultFontSize 11
+skinparam linetype polyline
+skinparam nodesep 30
+skinparam ranksep 55
+title 图 3-1 灵枢平台系统用例图
+
+actor "管理员" as ADMIN
+actor "开发者" as DEV
+actor "终端用户" as USER
+actor "外部大模型 API" as LLMAPI
+actor "外部工具服务" as TOOLSVC
+
+  package "模型渠道管理" {
+    usecase "新增模型渠道" as UC01
+    usecase "修改模型渠道" as UC02
+    usecase "删除模型渠道" as UC03
+    usecase "启停模型渠道" as UC04
+    usecase "加密存储密钥" as UC05
+  }
+  package "智能路由与降级" {
+    usecase "选择路由策略" as UC06
+    usecase "路由模型请求" as UC07
+    usecase "限流保护请求" as UC08
+    usecase "校验访问令牌" as UC09
+    usecase "过滤敏感词" as UC10
+  }
+  package "工作流编排" {
+    usecase "编排与回滚工作流" as UC11
+    usecase "保存工作流版本" as UC12
+    usecase "发布工作流版本" as UC13
+    usecase "触发工作流执行" as UC14
+  }
+  package "运行监控与账单" {
+    usecase "查询执行链路" as UC15
+    usecase "查看运行监控" as UC16
+    usecase "统计Token账单" as UC17
+    usecase "导出执行日志" as UC18
+  }
+
+ADMIN --> UC01
+ADMIN --> UC02
+ADMIN --> UC03
+ADMIN --> UC04
+ADMIN --> UC16
+ADMIN --> UC17
+DEV --> UC11
+DEV --> UC13
+DEV --> UC14
+DEV --> UC18
+USER --> UC07
+USER --> UC08
+USER --> UC10
+USER --> UC14
+LLMAPI --> UC07
+TOOLSVC --> UC14
+
+UC01 ..> UC05 : <<include>>
+UC02 ..> UC05 : <<include>>
+UC07 ..> UC06 : <<include>>
+UC07 ..> UC09 : <<include>>
+UC08 ..> UC09 : <<include>>
+UC11 ..> UC12 : <<include>>
+UC11 ..> UC13 : <<include>>
+UC14 ..> UC07 : <<include>>
+UC14 ..> UC09 : <<include>>
+UC16 ..> UC15 : <<include>>
+UC17 ..> UC15 : <<include>>
+UC04 ..> UC02 : <<extend>>
+UC10 ..> UC09 : <<extend>>
+UC18 ..> UC15 : <<extend>>
+UC13 ..> UC12 : <<extend>>
+
+@enduml

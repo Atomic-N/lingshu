@@ -1,0 +1,234 @@
+@startuml
+scale 0.60
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 9
+skinparam defaultFontSize 9
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+  ArrowColor #000000
+}
+skinparam package {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam linetype polyline
+skinparam nodesep 12
+skinparam ranksep 32
+skinparam classAttributeIconSize 0
+title 图 4-3a 领域层核心类图（domain 包 36 个类）
+' 8 model + 5 strategy + 7 node + 7 state + 3 builder + 6 port = 36
+package "domain.model" as M {
+  class UnifiedChatRequest {
+    - requestId : String
+    - apiToken : String
+    - workflowKey : String
+    - messages : List
+    - params : Map
+    - strategy : String
+  }
+  class UnifiedChatResponse {
+    - content : String
+    - inputTokens : int
+    - outputTokens : int
+    - channelKey : String
+    - gatewayCostMs : int
+    - fallbackCostMs : Integer
+    - traceId : String
+  }
+  class ModelChannel {
+    - id : Long
+    - channelName : String
+    - provider : String
+    - baseUrl : String
+    - modelName : String
+    - apiKeyCipher : String
+    - priceInPer1k : BigDecimal
+    - priceOutPer1k : BigDecimal
+    - avgLatencyMs : int
+    - weight : int
+    - priority : int
+    - enabled : boolean
+  }
+  class ExecutionContext {
+    - userId : Long
+    - role : String
+    - variables : Map
+    - results : List
+    - patternTraceLogs : List
+  }
+  class WorkflowDefinition {
+    - workflowKey : String
+    - version : int
+    - root : AbstractWorkflowNode
+    - edges : List
+    - status : String
+  }
+  class WorkflowInstance {
+    - id : Long
+    - definitionVersion : int
+    - status : String
+    - context : ExecutionContext
+    - startedAt : Instant
+    - finishedAt : Instant
+    - errorMsg : String
+  }
+  class WorkflowEdge {
+    - fromNodeId : String
+    - toNodeId : String
+    - condition : String
+    - seqNo : int
+  }
+  class NodeResult {
+    - nodeId : String
+    - nodeType : String
+    - status : String
+    - output : String
+    - inputTokens : int
+    - outputTokens : int
+    - costAmount : BigDecimal
+    - gatewayCostMs : Integer
+    - fallbackCostMs : Integer
+  }
+}
+package "domain.routing.strategy" as R {
+  interface IRoutingStrategy {
+    + select(candidates, request) : List
+  }
+  class CostFirstRoutingStrategy
+  class LowLatencyRoutingStrategy
+  class RoundRobinRoutingStrategy {
+    - cursor : AtomicLong
+  }
+  class ModelRoutingEngine {
+    - strategies : Map
+    + route(request, context) : List
+    + switchStrategy(name) : void
+  }
+}
+package "domain.workflow.node" as N {
+  abstract class AbstractWorkflowNode {
+    # nodeId : String
+    # nodeType : String
+    + execute(ctx) : NodeResult
+    # doExecute(ctx) : NodeResult
+  }
+  class CompositeNodeGroup {
+    - children : List
+  }
+  class PromptTemplateNode {
+    - template : String
+  }
+  class LLMExecutionNode {
+    - channelKey : String
+  }
+  class ToolInvocationNode {
+    - toolName : String
+  }
+  class ConditionBranchNode {
+    - expression : String
+  }
+  class WorkflowNodeFactory {
+    + create(nodeType, config) : AbstractWorkflowNode
+  }
+}
+package "domain.workflow.state" as S {
+  interface IWorkflowState {
+    + canTransit(event) : boolean
+    + onEnter(inst) : void
+    + onExit(inst) : void
+  }
+  class DraftState
+  class RunningState
+  class PausedState
+  class CompletedState
+  class FailedState
+  class WorkflowStateFactory {
+    + of(status) : IWorkflowState
+  }
+}
+package "domain.workflow.builder" as B {
+  class WorkflowBuilder {
+    - nodes : List
+    - edges : List
+    + addNode(node) : WorkflowBuilder
+    + addEdge(edge) : WorkflowBuilder
+    + build() : WorkflowDefinition
+  }
+  class WorkflowMemento {
+    - workflowKey : String
+    - version : int
+    - snapshot : WorkflowDefinition
+  }
+  class WorkflowCaretaker {
+    - stack : Deque
+    + push(memento) : void
+    + rollback(version) : WorkflowMemento
+  }
+}
+package "domain.port" as PT {
+  interface ILLMClient {
+    + chat(req, ch) : UnifiedChatResponse
+  }
+  interface IToolPlugin {
+    + toolName() : String
+    + invoke(args) : Object
+  }
+  interface IWorkflowRepository {
+    + save(def) : void
+    + updateStatus(id, from, to) : int
+    + findByKeyAndVersion(key, ver) : WorkflowDefinition
+  }
+  interface IChannelRepository {
+    + listEnabled() : List
+    + updateEnabled(id, enabled) : void
+  }
+  interface INodeLogRepository {
+    + append(result) : void
+    + queryGatewayCostP99() : int
+  }
+  interface IUserRepository {
+    + findByToken(apiToken) : Optional
+  }
+}
+
+' 实现 / 继承
+IRoutingStrategy <|.. CostFirstRoutingStrategy
+IRoutingStrategy <|.. LowLatencyRoutingStrategy
+IRoutingStrategy <|.. RoundRobinRoutingStrategy
+AbstractWorkflowNode <|-- CompositeNodeGroup
+AbstractWorkflowNode <|-- PromptTemplateNode
+AbstractWorkflowNode <|-- LLMExecutionNode
+AbstractWorkflowNode <|-- ToolInvocationNode
+AbstractWorkflowNode <|-- ConditionBranchNode
+IWorkflowState <|.. DraftState
+IWorkflowState <|.. RunningState
+IWorkflowState <|.. PausedState
+IWorkflowState <|.. CompletedState
+IWorkflowState <|.. FailedState
+' 组合
+ModelRoutingEngine o--> IRoutingStrategy
+CompositeNodeGroup *--> AbstractWorkflowNode
+WorkflowInstance o--> IWorkflowState
+WorkflowInstance o--> ExecutionContext
+ExecutionContext o--> NodeResult
+WorkflowDefinition o--> WorkflowEdge
+WorkflowCaretaker o--> WorkflowMemento
+' 依赖
+WorkflowNodeFactory ..> AbstractWorkflowNode
+WorkflowStateFactory ..> IWorkflowState
+LLMExecutionNode ..> ILLMClient
+ToolInvocationNode ..> IToolPlugin
+ModelRoutingEngine ..> ModelChannel
+WorkflowBuilder ..> WorkflowDefinition
+WorkflowBuilder ..> WorkflowMemento
+
+@enduml

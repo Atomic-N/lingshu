@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>灵枢 · 多模型路由与工作流编排控制台</title>
+<link rel="stylesheet" href="/vendor/element-plus.css" />
+<link rel="stylesheet" href="/vendor/logicflow.css" />
+<style>
+  html, body, #app { height: 100%; margin: 0; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif; background: #f5f7fa; }
+  .layout { display: flex; height: 100vh; }
+  .col-left { width: 320px; min-width: 320px; border-right: 1px solid #e4e7ed; background: #fff; overflow-y: auto; }
+  .col-mid { flex: 1; display: flex; flex-direction: column; min-width: 520px; }
+  .col-right { width: 440px; min-width: 440px; border-left: 1px solid #e4e7ed; background: #fff; display: flex; flex-direction: column; }
+  .pane-title { font-size: 14px; font-weight: 600; color: #303133; margin: 0 0 8px 0; }
+  .pad { padding: 12px 14px; }
+  .block { padding: 12px 14px; border-bottom: 1px solid #f0f2f5; }
+  .node-btns .el-button { width: 48%; margin: 0 2% 8px 0; }
+  #graph { flex: 1; min-height: 420px; background: #fff; }
+  .trace-box { flex: 1; overflow-y: auto; padding: 12px 14px 0 14px; }
+  .summary { border-top: 1px solid #e4e7ed; padding: 10px 14px; background: #fafafa; font-size: 13px; }
+  .summary .row { display: flex; justify-content: space-between; margin: 3px 0; color: #303133; }
+  .summary .val { color: #409eff; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag-line { display: flex; gap: 6px; align-items: flex-start; }
+  .tag-line .txt { font-size: 13px; color: #303133; line-height: 1.5; word-break: break-all; }
+  .mono { font-family: Consolas, Monaco, monospace; }
+  .hint { color: #909399; font-size: 12px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="layout">
+    <!-- 左栏 -->
+    <div class="col-left">
+      <div class="block">
+        <p class="pane-title">添加节点</p>
+        <div class="node-btns">
+          <el-button size="small" @click="addNode('PROMPT')">提示词</el-button>
+          <el-button size="small" @click="addNode('LLM')">大模型</el-button>
+          <el-button size="small" @click="addNode('TOOL')">工具</el-button>
+          <el-button size="small" @click="addNode('CONDITION')">条件分支</el-button>
+        </div>
+      </div>
+      <div class="block">
+        <p class="pane-title">API Token</p>
+        <el-input v-model="token" size="small" placeholder="Bearer 后的令牌"></el-input>
+        <p class="hint">预填种子里的开发者令牌 developer-token-0001</p>
+      </div>
+      <div class="block">
+        <p class="pane-title">路由策略</p>
+        <el-select v-model="strategy" size="small" style="width: 100%">
+          <el-option label="成本优先（COST_FIRST）" value="COST_FIRST"></el-option>
+          <el-option label="低延迟（LOW_LATENCY）" value="LOW_LATENCY"></el-option>
+          <el-option label="轮询（ROUND_ROBIN）" value="ROUND_ROBIN"></el-option>
+        </el-select>
+      </div>
+      <div class="block">
+        <p class="pane-title">模拟主模型故障</p>
+        <el-switch v-model="simulateFailure" active-text="X-Simulate-Primary-Failure: true"></el-switch>
+        <p class="hint">打开后所有请求都带该请求头，主渠道立即抛 LlmTimeoutException，验证降级。</p>
+      </div>
+      <div class="block">
+        <p class="pane-title">操作</p>
+        <el-button type="primary" size="small" style="width:100%;margin-bottom:8px" :loading="loading.validate" @click="doValidate">校验并保存快照</el-button>
+        <el-button size="small" style="width:100%;margin:0 0 8px 0" :loading="loading.rollback" @click="doRollback">回滚上一版本</el-button>
+        <el-button type="success" size="small" style="width:100%;margin:0 0 8px 0" :loading="loading.execute" @click="doExecute">执行工作流</el-button>
+        <el-button size="small" style="width:100%;margin:0 0 8px 0" :loading="loading.instances" @click="doInstances">查看数据库记录</el-button>
+        <el-button text size="small" style="width:100%" @click="drawer = true">历史记录</el-button>
+      </div>
+      <div class="block">
+        <p class="pane-title">当前定义</p>
+        <p class="hint">definitionId = <span class="mono">{{ definitionId }}</span></p>
+        <p class="hint">最近一次结果：<span class="mono">{{ lastStatus }}</span></p>
+      </div>
+    </div>
+
+    <!-- 中栏 -->
+    <div class="col-mid">
+      <div class="pad" style="border-bottom:1px solid #e4e7ed;background:#fff">
+        <span class="pane-title" style="margin:0">工作流画布（节点可拖动，连线可拖拽）</span>
+        <span class="hint" style="margin-left:12px">默认：提示词 → 大模型 → 工具 → 提示词</span>
+      </div>
+      <div id="graph"></div>
+    </div>
+
+    <!-- 右栏 -->
+    <div class="col-right">
+      <div class="pad" style="border-bottom:1px solid #e4e7ed">
+        <span class="pane-title" style="margin:0">执行轨迹 patternTraceLogs（{{ traces.length }} 条）</span>
+      </div>
+      <div class="trace-box">
+        <el-empty v-if="traces.length === 0" description="还没有执行轨迹，点左侧“执行工作流”" :image-size="80"></el-empty>
+        <el-timeline v-else>
+          <el-timeline-item v-for="(t, i) in traces" :key="i" :color="colorOf(t)">
+            <div class="tag-line">
+              <el-tag size="small" :style="{ backgroundColor: colorOf(t), color: '#fff', border: 'none' }">{{ prefixOf(t) }}</el-tag>
+              <span class="txt mono">{{ bodyOf(t) }}</span>
+            </div>
+          </el-timeline-item>
+        </el-timeline>
+      </div>
+      <div class="summary">
+        <div class="row"><span>最终文本</span><span class="val" :title="result.finalText">{{ result.finalText || '—' }}</span></div>
+        <div class="row"><span>命中渠道</span><span class="val">{{ result.channel || '—' }}</span></div>
+        <div class="row"><span>输入 token</span><span class="val">{{ result.promptTokens }}</span></div>
+        <div class="row"><span>输出 token</span><span class="val">{{ result.completionTokens }}</span></div>
+        <div class="row"><span>费用（元）</span><span class="val">{{ result.cost }}</span></div>
+        <div class="row"><span>网关耗时</span><span class="val">{{ result.gatewayCostMs }} ms</span></div>
+        <div class="row"><span>切换耗时</span><span class="val">{{ result.fallbackCostMs }} ms</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 历史记录抽屉 -->
+  <el-drawer v-model="drawer" title="历史记录 / 数据库实例" size="620px">
+    <el-tabs v-model="tab">
+      <el-tab-pane label="本次操作" name="local">
+        <el-timeline>
+          <el-timeline-item v-for="(h, i) in history" :key="i" :timestamp="h.time">
+            <b>{{ h.action }}</b>：<span class="mono">{{ h.detail }}</span>
+          </el-timeline-item>
+        </el-timeline>
+      </el-tab-pane>
+      <el-tab-pane label="workflow_instances" name="db">
+        <el-table :data="instances" size="small" border style="width:100%">
+          <el-table-column prop="instanceId" label="实例" width="70"></el-table-column>
+          <el-table-column prop="status" label="状态" width="100"></el-table-column>
+          <el-table-column prop="currentNode" label="当前节点" width="90"></el-table-column>
+          <el-table-column prop="durationMs" label="耗时(ms)" width="90"></el-table-column>
+          <el-table-column label="账单" width="150">
+            <template #default="scope">
+              <span class="mono">{{ scope.row.bill.promptTokens }}/{{ scope.row.bill.completionTokens }} tok</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="errorMsg" label="错误"></el-table-column>
+        </el-table>
+      </el-tab-pane>
+    </el-tabs>
+  </el-drawer>
+</div>
+
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/vendor/element-plus.full.min.js"></script>
+<script src="/vendor/logic-flow.js"></script>
+<script>
+var App = {
+  setup: function () {
+    var ref = Vue.ref, reactive = Vue.reactive, onMounted = Vue.onMounted;
+
+    var token = ref("developer-token-0001");
+    var strategy = ref("COST_FIRST");
+    var simulateFailure = ref(false);
+    var definitionId = ref(1);
+    var drawer = ref(false);
+    var tab = ref("local");
+    var traces = ref([]);
+    var history = ref([]);
+    var instances = ref([]);
+    var lastStatus = ref("—");
+    var loading = reactive({ validate: false, rollback: false, execute: false, instances: false });
+    var result = reactive({
+      finalText: "", channel: "", promptTokens: 0, completionTokens: 0,
+      cost: "0", gatewayCostMs: 0, fallbackCostMs: 0
+    });
+
+    var COLORS = {
+      "策略": "#409eff", "组合": "#67c23a", "状态": "#e6a23c", "建造者": "#8e44ad",
+      "备忘录": "#b88230", "适配器": "#7b68ee", "工厂": "#13c2c2", "责任链": "#f56c6c",
+      "代理": "#c0392b", "观察者": "#2d98da"
+    };
+
+    function prefixOf(line) {
+      var m = /^\[([^\]]+)\]/.exec(line || "");
+      return m ? m[1] : "其他";
+    }
+    function bodyOf(line) {
+      return String(line || "").replace(/^\[[^\]]+\]\s*/, "");
+    }
+    function colorOf(line) {
+      return COLORS[prefixOf(line)] || "#909399";
+    }
+
+    function pushHistory(action, detail) {
+      var d = new Date();
+      var t = d.toTimeString().slice(0, 8) + "." + String(d.getMilliseconds()).padStart(3, "0");
+      history.value.unshift({ time: t, action: action, detail: detail });
+    }
+
+    async function api(path, options) {
+      var headers = { "Content-Type": "application/json" };
+      if (token.value) { headers["Authorization"] = "Bearer " + token.value; }
+      if (simulateFailure.value) { headers["X-Simulate-Primary-Failure"] = "true"; }
+      var opt = options || {};
+      opt.headers = headers;
+      var resp = await fetch(path, opt);
+      var text = await resp.text();
+      var body = text;
+      try { body = JSON.parse(text); } catch (e) { body = text; }
+      return { status: resp.status, body: body };
+    }
+
+    var lf = null;
+    var seq = 4;
+
+    function defaultGraph() {
+      return {
+        nodes: [
+          { id: "n1", type: "rect", x: 90, y: 130, text: "提示词", properties: { nodeType: "PROMPT", template: "请回答：$(input)" } },
+          { id: "n2", type: "rect", x: 250, y: 130, text: "大模型", properties: { nodeType: "LLM", strategy: "COST_FIRST" } },
+          { id: "n3", type: "rect", x: 410, y: 130, text: "工具", properties: { nodeType: "TOOL", tool: "math.eval", expression: "(1+2)*3.5" } },
+          { id: "n4", type: "rect", x: 570, y: 130, text: "提示词2", properties: { nodeType: "PROMPT", template: "结果：$(input)" } }
+        ],
+        edges: [
+          { id: "e1", type: "polyline", sourceNodeId: "n1", targetNodeId: "n2" },
+          { id: "e2", type: "polyline", sourceNodeId: "n2", targetNodeId: "n3" },
+          { id: "e3", type: "polyline", sourceNodeId: "n3", targetNodeId: "n4" }
+        ]
+      };
+    }
+
+    function initGraph() {
+      lf = new LogicFlow({
+        container: document.getElementById("graph"),
+        grid: { size: 12, visible: true },
+        keyboard: { enabled: true }
+      });
+      lf.render(defaultGraph());
+      setTimeout(function () { try { lf.fitView(30, 30, 30, 30); } catch (e) {} }, 400);
+      window.addEventListener('resize', function () { try { lf.fitView(30, 30, 30, 30); } catch (e) {} });
+    }
+
+    function addNode(nodeType) {
+      seq = seq + 1;
+      var props = { nodeType: nodeType };
+      var text = "节点" + seq;
+      if (nodeType === "PROMPT") { props.template = "请回答：$(input)"; text = "提示词" + seq; }
+      if (nodeType === "LLM") { props.strategy = strategy.value; text = "大模型" + seq; }
+      if (nodeType === "TOOL") { props.tool = "math.eval"; props.expression = "(1+2)*3.5"; text = "工具" + seq; }
+      if (nodeType === "CONDITION") { props.keyword = "10.5"; text = "条件分支" + seq; }
+      lf.addNode({ type: "rect", x: 320 + (seq % 4) * 220, y: 300 + (seq % 3) * 110, text: text, properties: props });
+      pushHistory("添加节点", text + "（" + nodeType + "）");
+    }
+
+    function nodeName(node) {
+      var t = node.text;
+      if (t && typeof t === "object" && t.value !== undefined) { return t.value; }
+      if (typeof t === "string") { return t; }
+      return node.id;
+    }
+
+    function toDag() {
+      var graph = lf.getGraphData();
+      var nodes = graph.nodes.map(function (n) {
+        var p = n.properties || {};
+        var cfg = {};
+        if (p.template) { cfg.template = p.template; }
+        if (p.strategy) { cfg.strategy = p.strategy; }
+        if (p.tool) { cfg.tool = p.tool; }
+        if (p.expression) { cfg.expression = p.expression; }
+        if (p.keyword) { cfg.keyword = p.keyword; }
+        return { id: n.id, type: p.nodeType || "PROMPT", name: nodeName(n), config: cfg };
+      });
+      var edges = graph.edges.map(function (e) {
+        return { from: e.sourceNodeId, to: e.targetNodeId };
+      });
+      return { workflowKey: "demo-flow", name: "控制台编排", nodes: nodes, edges: edges };
+    }
+
+    async function doValidate() {
+      loading.validate = true;
+      try {
+        var dag = toDag();
+        var r = await api("/api/workflow/validate", { method: "POST", body: JSON.stringify(dag) });
+        PushToast(r.status, r.body);
+        if (r.status === 200 && r.body && r.body.definitionId) {
+          definitionId.value = r.body.definitionId;
+          lastStatus.value = "已保存快照 v" + r.body.version;
+          pushHistory("校验并保存", "HTTP " + r.status + " · definitionId=" + r.body.definitionId + " · 拓扑序 " + (r.body.topologicalOrder || []).join("→"));
+        } else {
+          lastStatus.value = "校验失败";
+          pushHistory("校验失败", "HTTP " + r.status + " · " + (r.body.message || ""));
+        }
+      } finally { loading.validate = false; }
+    }
+
+    async function doRollback() {
+      loading.rollback = true;
+      try {
+        var r = await api("/api/workflow/rollback", { method: "POST", body: JSON.stringify({ workflowKey: "demo-flow" }) });
+        PushToast(r.status, r.body);
+        if (r.status === 200) {
+          definitionId.value = r.body.definitionId;
+          lastStatus.value = "已回滚 v" + r.body.oldVersion + " → v" + r.body.newVersion;
+          pushHistory("回滚", "HTTP 200 · 旧版本 v" + r.body.oldVersion + " → 新版本 v" + r.body.newVersion);
+        } else {
+          pushHistory("回滚失败", "HTTP " + r.status + " · " + (r.body.message || ""));
+        }
+      } finally { loading.rollback = false; }
+    }
+
+    async function doExecute() {
+      loading.execute = true;
+      try {
+        var payload = { definitionId: definitionId.value, strategyType: strategy.value, input: "你好，灵枢" };
+        var r = await api("/api/workflow/execute", { method: "POST", body: JSON.stringify(payload) });
+        PushToast(r.status, r.body);
+        if (r.status === 200) {
+          traces.value = r.body.patternTraceLogs || [];
+          result.finalText = r.body.finalText || "";
+          result.channel = r.body.channel || "";
+          result.promptTokens = (r.body.bill || {}).promptTokens || 0;
+          result.completionTokens = (r.body.bill || {}).completionTokens || 0;
+          result.cost = String((r.body.bill || {}).cost);
+          var llm = (r.body.nodes || []).filter(function (n) { return n.nodeType === "LLM"; })[0] || {};
+          result.gatewayCostMs = llm.gatewayCostMs || 0;
+          result.fallbackCostMs = llm.fallbackCostMs || 0;
+          lastStatus.value = r.body.status + " · instance " + r.body.instanceId;
+          pushHistory("执行", "HTTP 200 · instance=" + r.body.instanceId + " · " + r.body.status + " · 渠道 " + r.body.channel + " · 切换 " + result.fallbackCostMs + "ms");
+        } else {
+          pushHistory("执行失败", "HTTP " + r.status + " · " + (r.body.message || ""));
+        }
+      } finally { loading.execute = false; }
+    }
+
+    async function doInstances() {
+      loading.instances = true;
+      try {
+        var r = await api("/api/workflow/instances", { method: "GET" });
+        if (r.status === 200) {
+          instances.value = r.body || [];
+          tab.value = "db";
+          drawer.value = true;
+          pushHistory("查看数据库记录", "HTTP 200 · " + instances.value.length + " 条实例");
+        } else {
+          PushToast(r.status, r.body);
+        }
+      } finally { loading.instances = false; }
+    }
+
+    function PushToast(status, body) {
+      var msg = (body && body.message) ? body.message : (typeof body === "string" ? body : JSON.stringify(body));
+      if (status === 200) {
+        ElementPlus.ElMessage.success("HTTP 200 · " + (body.message ? body.message : "OK"));
+      } else if (status === 400) {
+        ElementPlus.ElMessage.warning("HTTP 400 · " + msg);
+      } else if (status === 401) {
+        ElementPlus.ElMessage.error("HTTP 401 · " + msg);
+      } else if (status === 403) {
+        ElementPlus.ElMessage.error("HTTP 403 · " + msg);
+      } else {
+        ElementPlus.ElMessage.error("HTTP " + status + " · " + msg);
+      }
+    }
+
+    onMounted(function () { initGraph(); });
+
+    return {
+      token: token, strategy: strategy, simulateFailure: simulateFailure, definitionId: definitionId,
+      drawer: drawer, tab: tab, traces: traces, history: history, instances: instances,
+      lastStatus: lastStatus, loading: loading, result: result,
+      addNode: addNode, doValidate: doValidate, doRollback: doRollback, doExecute: doExecute, doInstances: doInstances,
+      prefixOf: prefixOf, bodyOf: bodyOf, colorOf: colorOf
+    };
+  }
+};
+
+var app = Vue.createApp(App);
+app.use(ElementPlus);
+app.mount("#app");
+</script>
+</body>
+</html>

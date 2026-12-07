@@ -1,0 +1,74 @@
+@startuml
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 10
+skinparam defaultFontSize 11
+skinparam sequence {
+  ParticipantBackgroundColor #FFFFFF
+  ParticipantBorderColor #000000
+  ParticipantFontColor #000000
+  LifeLineBorderColor #000000
+  LifeLineBackgroundColor #FFFFFF
+  DividerBackgroundColor #FFFFFF
+  GroupBackgroundColor #FFFFFF
+  GroupBorderColor #000000
+  GroupFontColor #000000
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam database {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+title 图 5-1 触发工作流执行时序图（事件同步分发，无线程池）
+
+autonumber
+
+actor "浏览器" as BR
+participant "WorkflowController" as WC
+participant "AuthCheckHandler\n（责任链）" as AUTH
+participant "WorkflowExecutionAppService" as EXE
+participant "CompositeNodeGroup\n（递归）" as GROUP
+participant "WorkflowInstance" as INST
+participant "ExecutionEventBus" as BUS
+participant "TokenBillingObserver" as BILL
+participant "TraceLogObserver" as TRACE
+database "MySQL 8.0" as DB
+
+BR -> WC : POST /api/workflows/{key}/run
+note right of WC : t0 = preHandle 写入 ThreadLocal，\nController 首行读取（网关开销起点）
+WC -> AUTH : handle(UnifiedChatRequest)
+AUTH -> DB : IUserRepository#findByToken\n（uk_sys_users_api_token）
+DB --> AUTH : id / username / role / enabled
+note right of AUTH : Token 校验终点 t_b（M-TK）；\n限流与敏感词由同链后续两段执行
+AUTH --> WC : 三段检查通过
+WC -> EXE : execute(workflowKey, context)
+EXE -> DB : 读 workflow_definitions（PUBLISHED）
+EXE -> INST : 创建实例（DRAFT）
+INST -> INST : SUBMIT：DraftState → RunningState
+INST -> DB : UPDATE workflow_instances\nSET status='RUNNING', started_at=NOW(3)
+EXE -> GROUP : execute(context) 根节点
+note right of GROUP : 按边 seq_no 串行递归；\nWorkflowNodeFactory 造节点；LLM 节点经 FallbackLLMProxy（见 5-2）
+GROUP -> GROUP : PromptTemplateNode → LLMExecutionNode → 后继
+GROUP -> BUS : publish(WorkflowEvent)
+note right of BUS : 同步分发：for 循环直接调用观察者，\n不建线程池、不用 @Async
+BUS -> BILL : onEvent(WorkflowEvent)
+BILL -> DB : INSERT node_execution_logs\n（input/output_tokens, cost_amount）
+BUS -> TRACE : onEvent(WorkflowEvent)
+TRACE -> DB : UPDATE 同一行 SET gateway_cost_ms,\nfallback_cost_ms, pattern_trace_logs
+BUS --> GROUP : 观察者全部返回
+GROUP --> EXE : 根节点成功
+EXE -> INST : COMPLETE：RunningState → CompletedState
+INST -> DB : UPDATE workflow_instances SET status='COMPLETED',\nfinished_at=NOW(3), context_json=终态快照
+EXE --> WC : UnifiedChatResponse
+WC --> BR : 200 统一响应体
+
+@enduml

@@ -1,0 +1,25 @@
+# build
+target/
+*.class
+
+# logs
+*.log
+*.err
+
+# IDE / local
+.idea/
+*.iml
+.vscode/
+chrome-profile/
+
+# 临时截图与备份
+shot*.png
+*.bak
+
+# OS
+Thumbs.db
+.DS_Store
+
+# 工具二进制与编辑器索引（不随仓库分发，plantuml.jar 可自行下载）
+tools/plantuml.jar
+.dsh-code-index/

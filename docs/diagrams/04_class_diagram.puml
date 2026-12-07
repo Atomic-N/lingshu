@@ -1,0 +1,159 @@
+@startuml
+scale 0.62
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 9
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+  ArrowColor #000000
+}
+skinparam package {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam state {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam defaultFontSize 9
+skinparam linetype polyline
+skinparam nodesep 10
+skinparam ranksep 30
+skinparam classAttributeIconSize 0
+hide empty members
+title 图 4-3b 全量核心类图（A 组 51 个类）
+' 接口用 interface，抽象类用 abstract class；线型标注 实现 / 继承 / 组合 / 依赖
+package "domain.model" as P_DM {
+  class UnifiedChatRequest
+  class UnifiedChatResponse
+  class ModelChannel
+  class ExecutionContext
+  class WorkflowDefinition
+  class WorkflowInstance
+  class WorkflowEdge
+  class NodeResult
+}
+package "domain.routing.strategy" as P_RS {
+  interface IRoutingStrategy
+  class CostFirstRoutingStrategy
+  class LowLatencyRoutingStrategy
+  class RoundRobinRoutingStrategy
+  class ModelRoutingEngine
+}
+package "domain.workflow.node" as P_WN {
+  abstract class AbstractWorkflowNode
+  class CompositeNodeGroup
+  class PromptTemplateNode
+  class LLMExecutionNode
+  class ToolInvocationNode
+  class ConditionBranchNode
+  class WorkflowNodeFactory
+}
+package "domain.workflow.state" as P_WS {
+  interface IWorkflowState
+  class DraftState
+  class RunningState
+  class PausedState
+  class CompletedState
+  class FailedState
+  class WorkflowStateFactory
+}
+package "domain.workflow.builder" as P_WB {
+  class WorkflowBuilder
+  class WorkflowMemento
+  class WorkflowCaretaker
+}
+package "domain.port" as P_PT {
+  interface ILLMClient
+  interface IToolPlugin
+  interface IWorkflowRepository
+  interface IChannelRepository
+  interface INodeLogRepository
+  interface IUserRepository
+}
+package "application.filter" as P_AF {
+  abstract class AbstractRequestHandler
+  class AuthCheckHandler
+  class RateLimitHandler
+  class SensitiveWordFilterHandler
+}
+package "application.proxy" as P_APX {
+  class FallbackLLMProxy
+}
+package "application.event" as P_AE {
+  class WorkflowEvent
+  interface IExecutionObserver
+  class ExecutionEventBus
+  class TokenBillingObserver
+  class TraceLogObserver
+}
+package "application.service" as P_AS {
+  class WorkflowOrchestrationAppService
+  class WorkflowExecutionAppService
+}
+package "presentation.controller" as P_PC {
+  class WorkflowController
+  class ModelChannelController
+  class GlobalExceptionHandler
+}
+
+' 实现 / 继承
+IRoutingStrategy <|.. CostFirstRoutingStrategy
+IRoutingStrategy <|.. LowLatencyRoutingStrategy
+IRoutingStrategy <|.. RoundRobinRoutingStrategy
+AbstractWorkflowNode <|-- CompositeNodeGroup
+AbstractWorkflowNode <|-- PromptTemplateNode
+AbstractWorkflowNode <|-- LLMExecutionNode
+AbstractWorkflowNode <|-- ToolInvocationNode
+AbstractWorkflowNode <|-- ConditionBranchNode
+IWorkflowState <|.. DraftState
+IWorkflowState <|.. RunningState
+IWorkflowState <|.. PausedState
+IWorkflowState <|.. CompletedState
+IWorkflowState <|.. FailedState
+AbstractRequestHandler <|-- AuthCheckHandler
+AbstractRequestHandler <|-- RateLimitHandler
+AbstractRequestHandler <|-- SensitiveWordFilterHandler
+IExecutionObserver <|.. TokenBillingObserver
+IExecutionObserver <|.. TraceLogObserver
+FallbackLLMProxy ..|> ILLMClient
+' 组合
+ModelRoutingEngine o--> IRoutingStrategy
+CompositeNodeGroup *--> AbstractWorkflowNode
+WorkflowInstance o--> IWorkflowState
+WorkflowInstance o--> ExecutionContext
+ExecutionContext o--> NodeResult
+WorkflowDefinition o--> WorkflowEdge
+WorkflowCaretaker o--> WorkflowMemento
+ExecutionEventBus o--> IExecutionObserver
+AbstractRequestHandler o--> AbstractRequestHandler
+FallbackLLMProxy o--> ILLMClient
+' 依赖
+WorkflowNodeFactory ..> AbstractWorkflowNode
+WorkflowStateFactory ..> IWorkflowState
+LLMExecutionNode ..> ILLMClient
+ToolInvocationNode ..> IToolPlugin
+ModelRoutingEngine ..> ModelChannel
+WorkflowBuilder ..> WorkflowMemento
+ExecutionEventBus ..> WorkflowEvent
+TokenBillingObserver ..> INodeLogRepository
+TraceLogObserver ..> INodeLogRepository
+WorkflowExecutionAppService ..> CompositeNodeGroup
+WorkflowOrchestrationAppService ..> WorkflowBuilder
+WorkflowController ..> WorkflowExecutionAppService
+
+@enduml

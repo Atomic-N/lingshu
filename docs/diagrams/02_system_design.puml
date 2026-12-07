@@ -1,0 +1,87 @@
+@startuml
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 10
+skinparam defaultFontSize 11
+skinparam component {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam package {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam database {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+skinparam cloud {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+skinparam linetype polyline
+skinparam nodesep 22
+skinparam ranksep 45
+skinparam componentStyle rectangle
+top to bottom direction
+title 图 4-1 总体组件架构图（Spring Boot 3.5.16 单机 JVM 内四层）
+
+package "浏览器端（本地化 LogicFlow 1.2.26）" as FE {
+  [编排画布 UI] as FE1
+  [执行链路看板] as FE2
+}
+package "presentation 表现层" as P1 {
+  [WorkflowController] as C1
+  [ModelChannelController] as C2
+  [GlobalExceptionHandler] as C3
+  [GatewayTimingInterceptor] as C4
+}
+package "application 应用层" as P2 {
+  [AbstractRequestHandler 责任链] as A1
+  [FallbackLLMProxy] as A2
+  [ExecutionEventBus] as A3
+  [两个 AppService] as A4
+}
+package "domain 领域层（无框架依赖）" as P3 {
+  [domain.model] as D1
+  [ModelRoutingEngine] as D2
+  [CompositeNodeGroup] as D3
+  [IWorkflowState] as D4
+  [domain.port] as D5
+}
+package "infrastructure 基础设施层" as P4 {
+  [LLMAdapterFactory 与适配器] as I1
+  [MySql 四个 RepositoryImpl] as I2
+  [WorkflowDefinitionConverter] as I3
+  [ApiKeyCipher] as I4
+}
+database "MySQL 8.0 · lingshu" as DB
+cloud "外部大模型 API" as EXT1
+cloud "外部工具服务" as EXT2
+
+FE1 --> C1
+FE2 --> C2
+C1 --> A1
+C2 --> A4
+A1 --> D5
+A2 --> D2
+A4 --> D3
+D5 <.. I2
+D5 <.. I1
+I2 --> DB
+I1 --> EXT1
+I1 --> EXT2
+
+note bottom of P1
+  依赖方向 R1：presentation → application → domain
+  infrastructure 只实现 domain.port，application 不 import infrastructure
+end note
+
+@enduml

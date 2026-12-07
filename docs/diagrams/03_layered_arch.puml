@@ -1,0 +1,43 @@
+@startuml
+skinparam defaultFontName "Microsoft YaHei"
+skinparam dpi 300
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam ArrowColor #000000
+skinparam ArrowFontColor #000000
+skinparam ArrowFontSize 11
+skinparam defaultFontSize 12
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+  FontColor #000000
+}
+skinparam linetype polyline
+skinparam nodesep 30
+skinparam ranksep 55
+top to bottom direction
+title 图 4-2 DDD 四层架构与依赖倒置
+
+rectangle "表现层（presentation）\nWorkflowController｜ModelChannelController\nGlobalExceptionHandler｜GatewayTimingInterceptor" as L1
+rectangle "应用服务层（application）\nAbstractRequestHandler 责任链｜FallbackLLMProxy\nExecutionEventBus｜两个 Observer｜两个 AppService" as L2
+rectangle "领域层（domain，禁止 import 框架，见 R2）\ndomain.model｜domain.port｜routing.strategy\nworkflow.node｜workflow.state｜workflow.builder" as L3
+rectangle "基础设施层（infrastructure）\nLLMAdapterFactory｜OpenAI / DeepSeek / Ollama 适配器\n四个 MySql RepositoryImpl｜DefinitionConverter｜ApiKeyCipher" as L4
+
+L1 --> L2 : R1 允许
+L2 --> L3 : R1 允许（只依赖 domain.port）
+L3 <.. L4 : R1 依赖倒置（实现 domain.port）
+
+note right of L4
+  R2：domain 禁止 import org.springframework /
+  com.baomidou / dev.langchain4j /
+  com.fasterxml.jackson / jakarta；
+  允许 Lombok，模型上禁止 Jackson 注解
+end note
+
+@enduml

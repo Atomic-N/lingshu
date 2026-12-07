@@ -1,0 +1,31 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: lingshu
+  banner:
+    mode: "off"
+  datasource:
+    # characterEncoding 必须是 Java 字符集名；utf8mb4 不是合法 Java charset（Connector/J 8/9 都会报
+    # java.io.UnsupportedEncodingException: utf8mb4），因此写 UTF-8 —— 它在 MySQL 侧映射为 utf8mb4。
+    url: jdbc:mysql://localhost:3306/lingshu?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_general_ci&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: root
+    password: "425603"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+      schema-locations: classpath:schema.sql
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+logging:
+  level:
+    root: info
+    com.lingshu: info
